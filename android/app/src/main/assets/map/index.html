@@ -1,0 +1,25 @@
+<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<link rel="stylesheet" href="leaflet.css"><script src="leaflet.js"></script>
+<style>
+html,body,#m{height:100%;margin:0;background:#e6e9f6}
+.dark,.dark body,.dark #m{background:#0d1030}
+.dark .leaflet-tile-pane{filter:invert(1) hue-rotate(200deg) brightness(.85) contrast(.9)}
+.p{border-radius:18px;border:3px solid #fff;box-shadow:0 6px 16px #11153b66;background:#ffb31f center/cover}
+.leaflet-control-attribution{margin:6px 18px 0 0!important;border-radius:8px}
+.p b{position:absolute;right:-9px;top:-9px;min-width:16px;padding:3px 5px;border-radius:14px;background:#2d46f5;color:#fff;font:600 12px sans-serif;text-align:center}
+</style><div id="m"></div><script>
+const map=L.map('m',{zoomControl:false,worldCopyJump:true}).setView([22.5,80],4);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
+map.attributionControl.setPrefix('').setPosition('topright');
+const layer=L.layerGroup().addTo(map);let pts=[];
+function draw(){
+  layer.clearLayers();const z=map.getZoom(),cells=new Map(),seen=map.getBounds().pad(.2);
+  for(const p of pts){if(!seen.contains([p[1],p[2]]))continue;const q=map.project([p[1],p[2]],z),k=Math.floor(q.x/78)+':'+Math.floor(q.y/78);(cells.get(k)||cells.set(k,[]).get(k)).push(p)}
+  for(const g of cells.values()){
+    const n=g.length,icon=L.divIcon({className:'',iconSize:[58,58],html:`<div class="p" style="width:52px;height:52px;background-image:url(thumb/${encodeURIComponent(g[0][0])})">${n>1?`<b>${n}</b>`:''}</div>`});
+    L.marker([g[0][1],g[0][2]],{icon,alt:n+' photos'}).on('click',()=>app.open(g.map(p=>p[0]).join(','))).addTo(layer);
+  }
+}
+map.on('moveend zoomend',draw);
+function show(p,dark){pts=p;document.documentElement.className=dark?'dark':'';map.invalidateSize();if(p.length)map.fitBounds(p.map(x=>[x[1],x[2]]),{padding:[60,60],maxZoom:13});draw()}
+</script>

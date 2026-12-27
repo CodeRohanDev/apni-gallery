@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- For instant notifications. Copy to app/src/main/res/values/firebase.xml (not in git) and fill in from your google-services.json. -->
+<resources>
+    <string name="google_app_id" translatable="false">client.client_info.mobilesdk_app_id</string>
+    <string name="gcm_defaultSenderId" translatable="false">project_info.project_number</string>
+    <string name="project_id" translatable="false">project_info.project_id</string>
+    <string name="google_api_key" translatable="false">client.api_key.current_key</string>
+</resources>

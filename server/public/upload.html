@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0D1030" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F6F7FC" media="(prefers-color-scheme: light)">
+<title>Send photos to Apni Gallery</title>
+<style>
+@font-face { font-family: Grotesk; src: url(/grotesk.ttf); font-weight: 300 700; font-display: swap }
+:root { --ink:#11153B; --marigold:#FFB31F; --mint:#AEEBD2; --pink:#FFC2DA; --cobalt:#2D46F5; --back:#F6F7FC; --text:#11153B; --soft:#585D80; --fill:#E6E9F6; --line:#8388AA; --bad:#C4213C }
+@media (prefers-color-scheme: dark) { :root { --back:#0D1030; --text:#EEF0FF; --soft:#ABB1DB; --fill:#262B5C; --line:#7A80AE; --bad:#FF8C9C } }
+* { box-sizing: border-box; margin: 0 }
+[hidden] { display: none !important }
+body { background: var(--back); color: var(--text); font: 400 1.0625rem/1.45 Grotesk, system-ui, sans-serif; -webkit-text-size-adjust: 100% }
+main { max-width: 44rem; margin: 0 auto; padding: max(1.75rem, env(safe-area-inset-top)) 1.25rem calc(9rem + env(safe-area-inset-bottom)) }
+h1 { font-size: clamp(2.1rem, 9.5vw, 3.2rem); line-height: 1.04; letter-spacing: -.035em; font-weight: 700; text-wrap: balance }
+h2 { font-size: 1.3rem; font-weight: 600; letter-spacing: -.015em; margin: 2.25rem 0 .8rem }
+.soft { color: var(--soft) }
+h1 + p { margin-top: .9rem; max-width: 34rem }
+button, .pick, input { font: inherit; color: inherit }
+button, .pick { cursor: pointer; border: 0; -webkit-tap-highlight-color: transparent; touch-action: manipulation }
+:focus-visible, .pick:focus-within { outline: 3px solid var(--cobalt); outline-offset: 3px }
+@media (prefers-color-scheme: dark) { :focus-visible, .pick:focus-within { outline-color: #93A2FF } }
+.albums { display: flex; flex-wrap: wrap; gap: .6rem }
+.albums label { position: relative }
+.albums input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer }
+.albums span, .new { display: block; min-height: 3rem; padding: .7rem 1.15rem; border-radius: 1rem; background: var(--fill); font-weight: 600; max-width: 80vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: border-radius .25s }
+.albums input:checked + span { background: var(--mint); color: var(--ink); border-radius: 1.5rem }
+.albums input:focus-visible + span { outline: 3px solid var(--cobalt); outline-offset: 3px }
+.new { background: none; border: 2px solid var(--line); padding: .57rem 1.1rem }
+#naming { display: flex; gap: .6rem; margin-top: .8rem }
+#naming input { flex: 1; min-width: 0; height: 3.25rem; padding: 0 1.1rem; border-radius: 1.1rem; border: 2px solid var(--line); background: none }
+.big { min-height: 3.5rem; padding: 0 1.6rem; border-radius: 1.75rem; background: var(--marigold); color: var(--ink); font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: .6rem; transition: transform .15s }
+.big:active { transform: scale(.97) }
+.big:disabled { opacity: .5 }
+#naming .big { min-height: 3.25rem; padding: 0 1.3rem }
+.pick { position: relative; overflow: hidden }
+#more { width: fit-content }
+.tip { max-width: 21rem; text-align: center }
+#ready { margin: 1.2rem 0; padding: .9rem 1.15rem; border-radius: 1.1rem; background: var(--mint); color: var(--ink); font-weight: 600 }
+.pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; font-size: 0 }
+#first { display: grid; justify-items: center; gap: 1.6rem; padding: 2.4rem 0 1rem }
+.prints { position: relative; width: 15rem; height: 11.5rem }
+.prints i { position: absolute; left: 4.6rem; top: .8rem; width: 6.6rem; height: 8.4rem; border: .4rem solid #fff; border-radius: 1rem; box-shadow: 0 .6rem 1.6rem #0004 }
+.prints i:nth-child(1) { background: var(--mint); transform: translate(-3.9rem, .5rem) rotate(-13deg) }
+.prints i:nth-child(2) { background: var(--pink); transform: translate(3.9rem, .6rem) rotate(12deg) }
+.prints i:nth-child(3) { background: radial-gradient(circle at 68% 30%, var(--marigold) 1rem, #0000 1.05rem), radial-gradient(circle at 20% 108%, var(--ink) 3rem, #0000 3.05rem), radial-gradient(circle at 85% 112%, #F2562F 2.9rem, #0000 2.95rem), var(--cobalt); transform: rotate(-2deg) }
+#grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.4rem, 1fr)); gap: .55rem; list-style: none; padding: 0; margin-top: 1rem }
+#grid li { position: relative; aspect-ratio: 1; border-radius: 1.1rem; background: var(--fill); overflow: hidden }
+#grid img { width: 100%; height: 100%; object-fit: cover; display: block }
+#grid .name { position: absolute; inset: .7rem; font-size: .8rem; overflow-wrap: anywhere; overflow: hidden }
+#grid button { position: absolute; top: 0; right: 0; width: 2.75rem; height: 2.75rem; background: none; display: grid; place-items: center }
+#grid button::before { content: "✕"; font: 700 .8rem/1.6rem system-ui; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--ink); color: #fff }
+#grid svg { position: absolute; inset: 0; width: 100%; height: 100% }
+#grid rect { fill: none; stroke: #0005; stroke-width: 5; x: 5px; y: 5px; width: calc(100% - 10px); height: calc(100% - 10px); rx: 13px }
+#grid rect + rect { stroke: var(--marigold); stroke-linecap: round; stroke-dasharray: 0 1; transition: stroke-dasharray .3s }
+#grid .done::after { content: "✓"; position: absolute; right: .45rem; bottom: .45rem; width: 1.7rem; height: 1.7rem; border-radius: 50%; background: var(--mint); color: var(--ink); font: 700 1rem/1.7rem system-ui; text-align: center }
+#grid .wait img { opacity: .55 }
+#grid .bad { outline: 4px solid var(--bad); outline-offset: -4px }
+#grid .bad p { position: absolute; inset: auto 0 0; padding: .4rem .55rem; background: var(--ink); color: #fff; font-size: .75rem; line-height: 1.25 }
+#bar { position: fixed; inset: auto 0 0; padding: .9rem 1.25rem calc(.9rem + env(safe-area-inset-bottom)); background: var(--back); box-shadow: 0 -1rem 1.6rem .2rem var(--back) }
+#bar > div { max-width: 41.5rem; margin: 0 auto; display: grid; gap: .7rem }
+#bar .big { width: 100% }
+.track { height: .75rem; border-radius: 1rem; background: var(--fill); overflow: hidden }
+.track i { display: block; height: 100%; width: 0; border-radius: 1rem; background: var(--marigold); transition: width .3s }
+#words { font-weight: 600; font-variant-numeric: tabular-nums }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important } }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">Send photos to your family</h1>
+  <p class="soft" id="intro">Checking your link</p>
+  <div id="work" hidden>
+    <h2 id="which">Which album?</h2>
+    <div class="albums" id="albums" role="radiogroup" aria-labelledby="which"></div>
+    <form id="naming" hidden>
+      <input id="newname" maxlength="60" placeholder="Album name, like Goa 2026" aria-label="Album name" autocomplete="off" enterkeyhint="done">
+      <button class="big">Add</button>
+    </form>
+    <p id="ready" role="status" hidden>Your phone is getting them ready. Videos and photos kept in iCloud take longer.</p>
+    <section id="first">
+      <div class="prints" aria-hidden="true"><i></i><i></i><i></i></div>
+      <label class="big pick">Choose photos and videos<input type="file" accept="image/*,video/*" multiple></label>
+      <p class="soft tip">On an iPhone, choose 10 to 20 at a time. It hands them over only when all are ready. You can add more while these are being sent.</p>
+    </section>
+    <section id="chosen" hidden>
+      <h2 id="count"></h2>
+      <label class="new pick" id="more">Add more<input type="file" accept="image/*,video/*" multiple></label>
+      <ul id="grid"></ul>
+    </section>
+  </div>
+</main>
+<div id="bar" hidden><div>
+  <p id="words" role="status" hidden></p>
+  <div class="track" hidden><i></i></div>
+  <button class="big" id="go"></button>
+</div></div>
+<noscript><p style="padding:1.25rem">Turn on JavaScript to send photos.</p></noscript>
+<script type="module" src="/upload.js"></script>
+</body>
+</html>

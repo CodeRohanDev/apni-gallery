@@ -1,0 +1,46 @@
+# Secrets: never publish
+*.jks
+*.keystore
+*.p8
+*.p12
+*.pem
+*.mobileprovision
+keystore.properties
+local.properties
+.env*
+.dev.vars*
+*service-account*.json
+*firebase-adminsdk*.json
+google-services.json
+GoogleService-Info.plist
+
+# This family's own settings. Each has an example beside it or in docs/self-host.md
+/server/wrangler.jsonc
+/server/server-url.txt
+/android/app/src/main/res/values/firebase.xml
+/ios/ApniGallery/Server.swift
+
+# Built or downloaded
+build/
+node_modules/
+.gradle/
+.kotlin/
+.wrangler/
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+worker-configuration.d.ts
+*.apk
+*.aab
+*.ipa
+
+# Tools and computer
+.claude/
+.idea/
+.vscode/
+*.iml
+.DS_Store
+*.log
+*.sqlite*
+*.zip

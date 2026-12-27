@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "apni-gallery",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-26",
+  "workers_dev": true,
+  "assets": { "directory": "public" }, // the web page for sending photos, at /upload
+  "observability": { "enabled": true, "traces": { "enabled": true } },
+  "triggers": { "crons": ["30 2 * * *"] },
+  // R2's free tier is 10 GB. Raise this to allow more (paid per GB by Cloudflare).
+  "vars": { "STORAGE_LIMIT_GB": 9.5 },
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "apni-gallery" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "apni-gallery", "database_id": "PUT-YOUR-DATABASE-ID-HERE", "migrations_dir": "migrations" }]
+}

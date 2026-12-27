@@ -1,0 +1,9 @@
+<resources>
+    <style name="App" parent="android:Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/bg</item>
+    </style>
+    <color name="bg">#F6F7FC</color>
+    <color name="cobalt">#2D46F5</color>
+</resources>
