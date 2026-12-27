@@ -14,4 +14,6 @@ Files in this repository that keep their own license:
 
 Map pictures on Android are © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors and come from their volunteer-run server. Its [usage policy](https://operations.osmfoundation.org/policies/tiles/) allows it to block heavy use; choose another provider for a large audience.
 
+The photos inside `docs/screenshots/` are from [Unsplash](https://unsplash.com/license) through [Lorem Picsum](https://picsum.photos), among them work by André Spieker, Matthew Wiebe, Schicka, Arvee Marie, Olenka Kotyk, Austin Ban, Kenneth Thewissen, Glen Carrie, Webvilla, Yamon Figurs, Matteo Minelli, Paul Jarvis and Rula Sibai. They are not covered by this project's license.
+
 Libraries that the builds download (AndroidX, Media3, Firebase, OkHttp, Coil, ONNX Runtime, Wrangler, TypeScript) have their own licenses too.

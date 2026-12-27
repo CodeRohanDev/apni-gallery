@@ -1,11 +1,22 @@
 # Apni Gallery
 
-A private photo and video gallery for one family, on a server you own. The phone's own photos and the family's photos stay in separate tabs, and nothing leaves the phone until someone sends it.
+A private photo and video gallery for one family, on a server you own. The phone's own photos and the family's photos stay in separate tabs, and no photo leaves the phone until someone sends it or turns on auto-send for a folder.
 
 - **Family:** albums, likes, text and voice comments, birthdays, a family tree you can print, sending to chosen people only
 - **Phone:** a full gallery with search by people and pets, a map, a photo editor, collages, videos and a photo book
 - **Private:** faces are recognised on the phone, never on the server. Files are in your own private Cloudflare R2 bucket
 - **English and Hindi**, light and dark
+
+<p>
+  <img src="docs/screenshots/family.webp" width="32%" alt="The family tab with everyone's photos">
+  <img src="docs/screenshots/albums.webp" width="32%" alt="Family albums">
+  <img src="docs/screenshots/comments.webp" width="32%" alt="Likes and comments on a photo">
+  <img src="docs/screenshots/tree.webp" width="32%" alt="Printable family tree">
+  <img src="docs/screenshots/more.webp" width="32%" alt="People, pets, collages, birthdays and map">
+  <img src="docs/screenshots/hindi.webp" width="32%" alt="The same app in Hindi and light colours">
+</p>
+
+The family and photos shown are made up.
 
 Whoever runs the server can open the photos stored on it. They are not end-to-end encrypted.
 
@@ -27,14 +38,13 @@ In `server/`:
 - `npm run backup`: copy every family photo to this computer (`~/Pictures/Apni Gallery backup`, one folder for each album). It fetches only what is new and never deletes. Another folder: `npm run backup -- /path`.
 - Test: `npx wrangler d1 migrations apply apni-gallery --local && npx wrangler dev`, then `npm test` in a second terminal
 
-In `android/`: `./gradlew assembleRelease` (raise `versionCode` for each update).
+In `android/`: `./gradlew assembleRelease` (raise `versionCode` for each update). Back up `release.jks` and `keystore.properties`: without them the installed app cannot be updated.
 
 ## Good to know
 - Family news on Android comes through Firebase push, if you set it up. Google only gets "something is new"; the phone fetches the rest from our server. The key is the Worker secret `FCM_KEY`: `cd server && npx wrangler secret put FCM_KEY < service-account.json`.
 - Private photos live only inside the app. Uninstalling it deletes them.
-- Uploads drop the photo's location. The map uses OpenStreetMap tiles and needs no key.
+- Uploads from the Android app drop the photo's location. The web upload link and the iPhone app send the original file, so a location inside it goes along. The map uses OpenStreetMap tiles and needs no key.
 - `cd server && npm test` signs in again as the local admin, so a phone joined to the local server is signed out. The live server is not touched.
-- Back up `android/release.jks` and `android/keystore.properties`. Without them the installed app cannot be updated.
 - Every morning at 8 (India) the server checks birthdays and anniversaries and empties old trash (`crons` in `server/wrangler.jsonc`, in UTC).
 - Faces are found on each phone, never on the server. Models are in `android/app/src/main/assets/faces/`: `find.onnx` (YuNet) and `know.onnx` (SFace), both from OpenCV Zoo. How alike two faces must be is `SAME` in `Faces.kt`: raise it if different people get mixed, lower it if one person is split.
 - Pictures of members are in R2 at `face/<member id>` and everyone in the family can see them.
@@ -60,6 +70,10 @@ Not on iPhone yet: people and pets, collages and videos, photo editor, month vid
 
 Tests for the logic, also on Linux: `cd ios && swift test`.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Pull requests need the [contributor agreement](CLA.md).
+
 ## License
 
-[GNU AGPL v3](LICENSE), copyright 2026 CodeRohanDev. You may use, change and share it. If you run a changed version for other people, you must offer them its source code. Fonts, models and libraries by others keep their own licenses: [THIRD_PARTY.md](THIRD_PARTY.md).
+[GNU AGPL v3](LICENSE), copyright 2026 CodeRohanDev. You may use, change and share it. If you run a changed version for other people, you must offer them its source code. The license covers the code, not the name "Apni Gallery" or its icon: give your own published version another name and icon. Fonts, models and libraries by others keep their own licenses: [THIRD_PARTY.md](THIRD_PARTY.md).

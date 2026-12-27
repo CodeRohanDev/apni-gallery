@@ -1,6 +1,6 @@
 # Run Apni Gallery for your family
 
-You need a Cloudflare account, Node.js 22 or newer, and Android Studio (or its SDK and a JDK 17+). One server is for one family.
+You need a Cloudflare account, Node.js 22.19 or newer, and Android Studio (or its SDK and a JDK 17+). The commands are for Linux and macOS. One server is for one family.
 
 ## 1. Server
 
@@ -10,8 +10,8 @@ R2 has to be turned on once in the Cloudflare dashboard. It asks for a payment m
 cd server
 npm install
 npx wrangler login
-npx wrangler r2 bucket create apni-gallery
-npx wrangler d1 create apni-gallery        # say no if it offers to edit a config file
+npx wrangler r2 bucket create apni-gallery --update-config=false
+npx wrangler d1 create apni-gallery --update-config=false
 cp wrangler.example.jsonc wrangler.jsonc
 ```
 
@@ -21,7 +21,7 @@ Put the `database_id` it printed into `wrangler.jsonc`, then:
 npm run deploy
 ```
 
-It prints your address, like `https://apni-gallery.your-name.workers.dev`. Save it as the only line of `server/server-url.txt`; backups and upload links use it.
+The first time, Cloudflare asks you to choose a `workers.dev` name. It then prints your address, like `https://apni-gallery.your-name.workers.dev`. Save it as the only line of `server/server-url.txt`; backups and upload links use it.
 
 `STORAGE_LIMIT_GB` in `wrangler.jsonc` stops uploads just below the free 10 GB. If you raise it, Cloudflare charges for the extra storage.
 
@@ -63,7 +63,7 @@ cd server
 npm run admin-code
 ```
 
-Enter that code in the app's Family tab. You are now the admin and can make a code for everyone else in the app, under Family members.
+The code works once, within 7 days. Enter it with your name in the app's Family tab. You are now the admin and can make a code for everyone else in the app, under Family members.
 
 ## 4. Notifications on Android (optional)
 
