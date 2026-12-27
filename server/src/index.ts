@@ -1,3 +1,4 @@
+import { type GoogleEnv, whoIs } from "./google";
 import { wake } from "./push";
 import { attach, RELATIONS, type Relation } from "./tree";
 
@@ -6,13 +7,13 @@ const DAY = 86_400_000;
 const PAGE = 300;
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 32 chars, no 0/O/1/I
 
-type Member = { id: string; name: string; is_admin: number };
+type Member = { id: string; name: string; is_admin: number; family_id: string };
 type Media = {
   id: string; owner_id: string; album_id: string | null; sha256: string; name: string; mime: string;
   size: number; taken_at: number; upload_id: string | null; uploaded_at: number | null; deleted_at: number | null; viewers: string | null;
 };
-/** SQL: may member [who] see this photo? Ids are UUIDs, so finding one inside the list is exact. */
-const visible = (who: string, m = "media") => `(${m}.viewers IS NULL OR ${m}.owner_id=${who} OR instr(${m}.viewers,${who})>0)`;
+/** SQL: may member [who] see this photo? Only in their own family, whatever else is true. Ids are UUIDs, so finding one inside the list is exact. */
+const visible = (who: string, m = "media") => `(${m}.family_id=(SELECT family_id FROM members WHERE id=${who}) AND (${m}.viewers IS NULL OR ${m}.owner_id=${who} OR instr(${m}.viewers,${who})>0))`;
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -41,7 +42,7 @@ async function readViewers(v: unknown, env: Env, me: Member): Promise<string | n
   if (!Array.isArray(v) || v.length > 50 || !v.every((x) => typeof x === "string")) return fail(400, "Invalid viewers");
   const ids = [...new Set(v as string[])].filter((x) => x !== me.id).sort();
   if (!ids.length) return fail(400, "Choose at least one person");
-  const known = await env.DB.prepare("SELECT COUNT(*) n FROM members WHERE token_hash IS NOT NULL AND id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).first<number>("n");
+  const known = await env.DB.prepare("SELECT COUNT(*) n FROM members WHERE family_id=? AND token_hash IS NOT NULL AND id IN (SELECT value FROM json_each(?))").bind(me.family_id, JSON.stringify(ids)).first<number>("n");
   return known === ids.length ? JSON.stringify(ids) : fail(400, "Someone you chose is no longer in the family");
 }
 
@@ -53,47 +54,75 @@ function todayKeys(now: number): string[] {
   return key === "02-28" && !leap ? [key, "02-29"] : [key];
 }
 
-async function join(req: Request, env: Env) {
-  const b = await body(req);
-  const code = text(b.code, "code", 40).toUpperCase().replace(/[^A-Z0-9]/g, "");
-  const codeHash = await sha256(code);
+const newToken = () => hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
+const readCode = (v: unknown) => sha256(text(v, "code", 40).toUpperCase().replace(/[^A-Z0-9]/g, ""));
+
+/** Uses up an invite: a new member, or an existing one on a new phone. [google] is their account where families sign up with Google. */
+async function useCode(env: Env, codeHash: string, readName: () => string, google: string | null) {
   const invite = await env.DB.prepare("SELECT member_id FROM invites WHERE code_hash=? AND expires_at>?")
     .bind(codeHash, Date.now()).first<{ member_id: string | null }>();
   if (!invite) return fail(403, "Code is wrong or expired");
-  const name = invite.member_id ? "" : text(b.name, "name", 40);
+  const name = invite.member_id ? "" : readName();
 
   // DELETE..RETURNING makes the code single-use even if two phones race.
-  const used = await env.DB.prepare("DELETE FROM invites WHERE code_hash=? RETURNING member_id, is_admin")
-    .bind(codeHash).first<{ member_id: string | null; is_admin: number }>();
+  const used = await env.DB.prepare("DELETE FROM invites WHERE code_hash=? RETURNING member_id, is_admin, family_id")
+    .bind(codeHash).first<{ member_id: string | null; is_admin: number; family_id: string }>();
   if (!used) return fail(403, "Code is wrong or expired");
-  const token = hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
+  const token = newToken();
   const hash = await sha256(token);
-  const id = used.member_id ?? crypto.randomUUID();
   if (used.member_id) {
-    await env.DB.prepare("UPDATE members SET token_hash=?, push_id=NULL WHERE id=?").bind(hash, id).run();
+    await env.DB.prepare("UPDATE members SET token_hash=?, push_id=NULL, google_id=COALESCE(?,google_id) WHERE id=?").bind(hash, google, used.member_id).run();
   } else {
-    await env.DB.prepare("INSERT INTO members(id,name,is_admin,token_hash,created_at) VALUES(?,?,?,?,?)")
-      .bind(id, name, used.is_admin, hash, Date.now()).run();
+    await env.DB.prepare("INSERT INTO members(id,name,is_admin,token_hash,created_at,family_id,google_id) VALUES(?,?,?,?,?,?,?)")
+      .bind(crypto.randomUUID(), name, used.is_admin, hash, Date.now(), used.family_id, google).run();
   }
   return ok({ token });
 }
 
-async function createInvite(req: Request, env: Env) {
+async function join(req: Request, env: Env) {
+  const b = await body(req);
+  return useCode(env, await readCode(b.code), () => text(b.name, "name", 40), null);
+}
+
+/**
+ * Continue with Google. Someone we know is signed in on this phone; someone new joins with a [code] or starts a [family].
+ * With neither, the answer is only that they are new, so the app can ask.
+ */
+async function google(req: Request, env: GoogleEnv) {
+  const b = await body(req);
+  const who = (await whoIs(env, text(b.id_token, "id_token", 5000))) ?? fail(401, "Google sign-in did not work, try again");
+  const token = newToken();
+  const hash = await sha256(token);
+  const known = await env.DB.prepare("UPDATE members SET token_hash=?, push_id=NULL WHERE google_id=? RETURNING id").bind(hash, who.id).first();
+  if (known) return ok({ token });
+  const readName = () => text(b.name ?? who.name.slice(0, 40), "name", 40);
+  if (b.code != null) return useCode(env, await readCode(b.code), readName, who.id);
+  if (b.family == null) return ok({ new: true, name: who.name.slice(0, 40) });
+  const id = crypto.randomUUID();
+  await env.DB.batch([ // both or neither; two taps at once can't make two families, the account is unique
+    env.DB.prepare("INSERT INTO families(id,name,created_at) VALUES(?,?,?)").bind(id, text(b.family, "family", 60), Date.now()),
+    env.DB.prepare("INSERT INTO members(id,name,is_admin,token_hash,created_at,family_id,google_id) VALUES(?,?,1,?,?,?,?)")
+      .bind(crypto.randomUUID(), readName(), hash, Date.now(), id, who.id),
+  ]);
+  return ok({ token });
+}
+
+async function createInvite(req: Request, env: Env, me: Member) {
   const memberId = (await body(req)).member_id;
   if (memberId != null) {
-    const m = await env.DB.prepare("SELECT id FROM members WHERE id=? AND token_hash IS NOT NULL").bind(text(memberId, "member_id", 40)).first();
+    const m = await env.DB.prepare("SELECT id FROM members WHERE id=? AND family_id=? AND token_hash IS NOT NULL").bind(text(memberId, "member_id", 40), me.family_id).first();
     if (!m) fail(404, "Member not found");
   }
   const chars = [...crypto.getRandomValues(new Uint8Array(12))].map((x) => CODE_CHARS[x % 32]).join("");
-  await env.DB.prepare("INSERT INTO invites(code_hash,member_id,expires_at) VALUES(?,?,?)")
-    .bind(await sha256(chars), memberId ?? null, Date.now() + 7 * DAY).run();
+  await env.DB.prepare("INSERT INTO invites(code_hash,member_id,expires_at,family_id) VALUES(?,?,?,?)")
+    .bind(await sha256(chars), memberId ?? null, Date.now() + 7 * DAY, me.family_id).run();
   return ok({ code: chars.match(/.{4}/g)!.join("-") });
 }
 
 async function listMedia(url: URL, env: Env, me: Member) {
   const q = url.searchParams;
   if (q.has("latest")) { // for the home screen, where anyone holding the phone can look: only what the whole family may see
-    const { results } = await env.DB.prepare("SELECT id,owner_id,taken_at FROM media WHERE uploaded_at IS NOT NULL AND deleted_at IS NULL AND viewers IS NULL ORDER BY uploaded_at DESC LIMIT 1").all();
+    const { results } = await env.DB.prepare("SELECT id,owner_id,taken_at FROM media WHERE family_id=? AND uploaded_at IS NOT NULL AND deleted_at IS NULL AND viewers IS NULL ORDER BY uploaded_at DESC LIMIT 1").bind(me.family_id).all();
     return ok({ items: results });
   }
   const where = ["uploaded_at IS NOT NULL", q.has("trash") ? "deleted_at IS NOT NULL" : "deleted_at IS NULL"];
@@ -146,14 +175,14 @@ async function family(req: Request, env: Env, me: Member, on: (method: string, p
     if (born !== null && died !== null && died < born) fail(400, "Invalid died");
     const member = b.member_id == null ? null : text(b.member_id, "member_id", 40);
     if (member) {
-      if (!(await env.DB.prepare("SELECT 1 FROM members WHERE id=?").bind(member).first())) fail(404, "Member not found");
+      if (!(await env.DB.prepare("SELECT 1 FROM members WHERE id=? AND family_id=?").bind(member, me.family_id).first())) fail(404, "Member not found");
       if (await env.DB.prepare("SELECT 1 FROM tree WHERE member_id=? AND id<>?").bind(member, id ?? "").first()) fail(409, "Already in the tree");
     }
     return { b, values: [text(b.name, "name", 60), born, died, member] as const };
   };
   if (on("POST", "tree")) {
     const { b, values } = await person();
-    const { results: all } = await env.DB.prepare("SELECT id,parent1,parent2,partner FROM tree").all<Entry>();
+    const { results: all } = await env.DB.prepare("SELECT id,parent1,parent2,partner FROM tree WHERE family_id=?").bind(me.family_id).all<Entry>();
     if (all.length >= 1000) fail(400, "The tree is full");
     const fresh = crypto.randomUUID();
     let own: { parent1: string | null; parent2: string | null; partner: string | null } = { parent1: null, parent2: null, partner: null };
@@ -167,12 +196,12 @@ async function family(req: Request, env: Env, me: Member, on: (method: string, p
       for (const o of plan.others) for (const [column, v] of Object.entries(o.set)) changes.push(env.DB.prepare(`UPDATE tree SET ${column}=? WHERE id=?`).bind(v, o.id));
     } else if (all.length) fail(400, "Choose whose relative this is");
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO tree(id,name,born,died,member_id,parent1,parent2,partner,owner_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(fresh, ...values, own.parent1, own.parent2, own.partner, me.id, Date.now()),
+      env.DB.prepare("INSERT INTO tree(id,name,born,died,member_id,parent1,parent2,partner,owner_id,created_at,family_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(fresh, ...values, own.parent1, own.parent2, own.partner, me.id, Date.now(), me.family_id),
       ...changes,
     ]);
     return ok({ id: fresh });
   }
-  const entry = await env.DB.prepare("SELECT * FROM tree WHERE id=?").bind(id ?? "").first<Entry>();
+  const entry = await env.DB.prepare("SELECT * FROM tree WHERE id=? AND family_id=?").bind(id ?? "", me.family_id).first<Entry>();
   if (!entry) return fail(404, "Person not found");
   if (on("PATCH", "tree/:id")) {
     const { values } = await person();
@@ -204,15 +233,15 @@ async function startUpload(req: Request, env: Env, me: Member) {
   if (!/^(image|video)\/[\w.+-]+$/.test(mime)) fail(415, "Only photos and videos");
   const size = int(b.size, "size", 1);
   const albumId = b.album_id == null ? null : text(b.album_id, "album_id", 40);
-  if (albumId && !(await env.DB.prepare("SELECT 1 FROM albums WHERE id=?").bind(albumId).first())) fail(404, "Album not found");
+  if (albumId && !(await env.DB.prepare("SELECT 1 FROM albums WHERE id=? AND family_id=?").bind(albumId, me.family_id).first())) fail(404, "Album not found");
 
   const viewers = await readViewers(b.viewers, env, me);
 
   // Only a copy with the same audience counts: a photo meant for two people must not surface, or hide, one meant for all.
   // Same file already in the family space: don't store it twice. Same unfinished upload: resume it.
   const existing = await env.DB.prepare(
-    "SELECT * FROM media WHERE sha256=?1 AND size=?2 AND viewers IS ?4 AND (owner_id=?3 OR uploaded_at IS NOT NULL AND viewers IS NULL) ORDER BY uploaded_at IS NULL LIMIT 1",
-  ).bind(hash, size, me.id, viewers).first<Media>();
+    "SELECT * FROM media WHERE family_id=?5 AND sha256=?1 AND size=?2 AND viewers IS ?4 AND (owner_id=?3 OR uploaded_at IS NOT NULL AND viewers IS NULL) ORDER BY uploaded_at IS NULL LIMIT 1",
+  ).bind(hash, size, me.id, viewers, me.family_id).first<Media>();
   if (existing?.uploaded_at) {
     await env.DB.prepare("UPDATE media SET deleted_at=NULL, album_id=COALESCE(?,album_id) WHERE id=?").bind(albumId, existing.id).run();
     return ok({ id: existing.id, complete: true, part_size: PART_SIZE, done: [] });
@@ -222,15 +251,15 @@ async function startUpload(req: Request, env: Env, me: Member) {
     return ok({ id: existing.id, complete: false, part_size: PART_SIZE, done: results.map((r) => r.n) });
   }
 
-  const used = await env.DB.prepare("SELECT COALESCE(SUM(size),0) s FROM media").first<number>("s");
-  if ((used ?? 0) + size > env.STORAGE_LIMIT_GB * 1e9) fail(507, "Family storage is full");
+  const space = await env.DB.prepare("SELECT limit_gb,(SELECT COALESCE(SUM(size),0) FROM media WHERE family_id=families.id) used FROM families WHERE id=?").bind(me.family_id).first<{ limit_gb: number | null; used: number }>();
+  if (!space || space.used + size > (space.limit_gb ?? env.STORAGE_LIMIT_GB) * 1e9) fail(507, "Family storage is full");
   const id = crypto.randomUUID();
   const up = await env.BUCKET.createMultipartUpload(`media/${id}`, { httpMetadata: { contentType: mime } });
   await env.DB.prepare(
-    `INSERT INTO media(id,owner_id,album_id,sha256,name,mime,size,width,height,duration,taken_at,created_at,upload_id,viewers)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO media(id,owner_id,album_id,sha256,name,mime,size,width,height,duration,taken_at,created_at,upload_id,viewers,family_id)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).bind(id, me.id, albumId, hash, text(b.name, "name", 255), mime, size, int(b.width ?? 0, "width"), int(b.height ?? 0, "height"),
-    int(b.duration ?? 0, "duration"), int(b.taken_at, "taken_at", Number.MIN_SAFE_INTEGER), Date.now(), up.uploadId, viewers).run();
+    int(b.duration ?? 0, "duration"), int(b.taken_at, "taken_at", Number.MIN_SAFE_INTEGER), Date.now(), up.uploadId, viewers, me.family_id).run();
   return ok({ id, complete: false, part_size: PART_SIZE, done: [] });
 }
 
@@ -279,22 +308,24 @@ async function serve(req: Request, env: Env, key: string) {
   return new Response(obj.body, { status: 206, headers: h });
 }
 
-async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+async function route(req: Request, env: GoogleEnv, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(req.url);
   const [root, id, sub, arg] = url.pathname.slice(1).split("/");
   const on = (method: string, path: string) => req.method === method && path === [root, id && ":id", sub, arg && ":n"].filter(Boolean).join("/");
-  if (on("POST", "join")) return join(req, env);
+  // Where families sign up with Google, that is the only way in; a self-hosted server has only codes
+  if (on("POST", "google") && env.GOOGLE_CLIENT_ID) return google(req, env);
+  if (on("POST", "join") && !env.GOOGLE_CLIENT_ID) return join(req, env);
 
   const token = req.headers.get("authorization")?.replace(/^Bearer /, "");
   const hash = token && (await sha256(token));
-  let me = hash ? await env.DB.prepare("SELECT id,name,is_admin FROM members WHERE token_hash=?").bind(hash).first<Member>() : null;
+  let me = hash ? await env.DB.prepare("SELECT id,name,is_admin,family_id FROM members WHERE token_hash=?").bind(hash).first<Member>() : null;
   if (hash && !me) { // an upload link: that member, but only for sending
-    const link = await env.DB.prepare("SELECT m.id,m.name,0 is_admin,l.kind FROM links l JOIN members m ON m.id=l.member_id WHERE l.token_hash=? AND l.expires_at>? AND m.token_hash IS NOT NULL")
+    const link = await env.DB.prepare("SELECT m.id,m.name,m.family_id,0 is_admin,l.kind FROM links l JOIN members m ON m.id=l.member_id WHERE l.token_hash=? AND l.expires_at>? AND m.token_hash IS NOT NULL")
       .bind(hash, Date.now()).first<Member & { kind: string }>();
     if (link?.kind === "read") {
       if (req.method !== "GET" || !(on("GET", "family") || on("GET", "media") || on("GET", "media/:id/file"))) fail(403, "This link can only read photos");
     } else if (link) {
-      if (on("GET", "link")) return ok({ name: link.name, albums: (await env.DB.prepare("SELECT id,name FROM albums ORDER BY created_at DESC").all()).results });
+      if (on("GET", "link")) return ok({ name: link.name, albums: (await env.DB.prepare("SELECT id,name FROM albums WHERE family_id=? ORDER BY created_at DESC").bind(link.family_id).all()).results });
       if (!(on("POST", "albums") || on("POST", "media") || on("PUT", "media/:id/part/:n") || on("PUT", "media/:id/thumb") || on("POST", "media/:id/complete") || on("POST", "ring"))) fail(403, "This link can only send photos");
     }
     me = link;
@@ -303,47 +334,48 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   const admin = () => { if (!me.is_admin) fail(403, "Only the family admin can do this"); };
 
   if (on("GET", "family")) {
-    const [members, albums, used, days, tree] = await env.DB.batch<Record<string, unknown>>([
-      env.DB.prepare("SELECT id,name,is_admin,token_hash IS NOT NULL active,photo FROM members ORDER BY created_at"),
-      env.DB.prepare("SELECT id,name,owner_id FROM albums ORDER BY created_at DESC"),
-      env.DB.prepare("SELECT COALESCE(SUM(size),0) used FROM media"),
-      env.DB.prepare("SELECT id,kind,name,date,year,owner_id FROM days ORDER BY date"),
-      env.DB.prepare("SELECT id,name,born,died,member_id,parent1,parent2,partner,photo,owner_id FROM tree ORDER BY COALESCE(born,9999),created_at"),
+    const [members, albums, space, days, tree] = await env.DB.batch<Record<string, unknown>>([
+      env.DB.prepare("SELECT id,name,is_admin,token_hash IS NOT NULL active,photo FROM members WHERE family_id=? ORDER BY created_at").bind(me.family_id),
+      env.DB.prepare("SELECT id,name,owner_id FROM albums WHERE family_id=? ORDER BY created_at DESC").bind(me.family_id),
+      env.DB.prepare("SELECT name,limit_gb,(SELECT COALESCE(SUM(size),0) FROM media WHERE family_id=families.id) used FROM families WHERE id=?").bind(me.family_id),
+      env.DB.prepare("SELECT id,kind,name,date,year,owner_id FROM days WHERE family_id=? ORDER BY date").bind(me.family_id),
+      env.DB.prepare("SELECT id,name,born,died,member_id,parent1,parent2,partner,photo,owner_id FROM tree WHERE family_id=? ORDER BY COALESCE(born,9999),created_at").bind(me.family_id),
     ]);
-    return ok({ tree: tree.results, days: days.results, me: me.id, members: members.results, albums: albums.results, used: used.results[0].used, limit: env.STORAGE_LIMIT_GB * 1e9 });
+    return ok({ tree: tree.results, days: days.results, me: me.id, members: members.results, albums: albums.results, family: space.results[0].name, used: space.results[0].used, limit: ((space.results[0].limit_gb as number | null) ?? env.STORAGE_LIMIT_GB) * 1e9 });
   }
-  if (on("POST", "invites")) { admin(); return createInvite(req, env); }
+  if (on("POST", "invites")) { admin(); return createInvite(req, env, me); }
   if (on("DELETE", "members/:id")) {
     admin();
     if (id === me.id) fail(400, "You can't remove yourself");
     await env.DB.batch([
-      env.DB.prepare("UPDATE members SET token_hash=NULL, push_id=NULL, is_admin=0 WHERE id=?").bind(id),
-      env.DB.prepare("DELETE FROM invites WHERE member_id=?").bind(id),
+      env.DB.prepare("UPDATE members SET token_hash=NULL, push_id=NULL, is_admin=0, google_id=NULL WHERE id=? AND family_id=?").bind(id, me.family_id),
+      env.DB.prepare("DELETE FROM invites WHERE member_id=? AND family_id=?").bind(id, me.family_id),
     ]);
     return ok();
   }
-  if (on("GET", "members/:id/photo")) return serve(req, env, `face/${id}`);
+  const relative = async () => { if (!(await env.DB.prepare("SELECT 1 FROM members WHERE id=? AND family_id=?").bind(id, me.family_id).first())) fail(404, "Member not found"); };
+  if (on("GET", "members/:id/photo")) { await relative(); return serve(req, env, `face/${id}`); }
   if (on("PUT", "members/:id/photo")) {
     if (id !== me.id) admin();
     const len = Number(req.headers.get("content-length"));
     if (!(len > 0 && len <= 300_000) || !req.body) return fail(400, "Bad picture");
-    if (!(await env.DB.prepare("SELECT 1 FROM members WHERE id=?").bind(id).first())) fail(404, "Member not found");
+    await relative();
     await env.BUCKET.put(`face/${id}`, req.body, { httpMetadata: { contentType: "image/jpeg" } });
     await env.DB.prepare("UPDATE members SET photo=? WHERE id=?").bind(Date.now(), id).run();
     return ok();
   }
   if (on("POST", "albums")) {
     const album = { id: crypto.randomUUID(), name: text((await body(req)).name, "name", 60) };
-    await env.DB.prepare("INSERT INTO albums(id,name,created_at,owner_id) VALUES(?,?,?,?)").bind(album.id, album.name, Date.now(), me.id).run();
+    await env.DB.prepare("INSERT INTO albums(id,name,created_at,owner_id,family_id) VALUES(?,?,?,?,?)").bind(album.id, album.name, Date.now(), me.id, me.family_id).run();
     return ok(album);
   }
   if (on("PATCH", "albums/:id")) {
     const name = text((await body(req)).name, "name", 60);
-    const done = await env.DB.prepare("UPDATE albums SET name=? WHERE id=?").bind(name, id).run();
+    const done = await env.DB.prepare("UPDATE albums SET name=? WHERE id=? AND family_id=?").bind(name, id, me.family_id).run();
     return done.meta.changes ? ok() : fail(404, "Album not found");
   }
   if (on("DELETE", "albums/:id")) { // photos stay in the timeline
-    const gone = await env.DB.prepare("DELETE FROM albums WHERE id=? AND (owner_id=? OR ?=1)").bind(id, me.id, me.is_admin).run();
+    const gone = await env.DB.prepare("DELETE FROM albums WHERE id=? AND family_id=? AND (owner_id=? OR ?=1)").bind(id, me.family_id, me.id, me.is_admin).run();
     return gone.meta.changes ? ok() : fail(403, "Only the person who made it or the admin can delete it");
   }
   if (on("POST", "days")) {
@@ -355,11 +387,11 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (!/^\d\d-\d\d$/.test(date) || real.getUTCMonth() !== mm - 1 || real.getUTCDate() !== dd) fail(400, "Invalid date");
     const year = b.year == null ? null : int(b.year, "year", 1850);
     const day = crypto.randomUUID();
-    await env.DB.prepare("INSERT INTO days(id,kind,name,date,year,owner_id) VALUES(?,?,?,?,?,?)").bind(day, kind, text(b.name, "name", 60), date, year, me.id).run();
+    await env.DB.prepare("INSERT INTO days(id,kind,name,date,year,owner_id,family_id) VALUES(?,?,?,?,?,?,?)").bind(day, kind, text(b.name, "name", 60), date, year, me.id, me.family_id).run();
     return ok({ id: day });
   }
   if (on("DELETE", "days/:id")) {
-    const gone = await env.DB.prepare("DELETE FROM days WHERE id=? AND (owner_id=? OR ?=1)").bind(id, me.id, me.is_admin).run();
+    const gone = await env.DB.prepare("DELETE FROM days WHERE id=? AND family_id=? AND (owner_id=? OR ?=1)").bind(id, me.family_id, me.id, me.is_admin).run();
     return gone.meta.changes ? ok() : fail(403, "Only the person who added it or the admin can delete it");
   }
   if (root === "tree") return family(req, env, me, on, id);
@@ -373,7 +405,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     return ok();
   }
   if (on("POST", "ring")) { // the phone finished sending a batch: one ring, not one per photo
-    ctx.waitUntil(wake(env, "SELECT id FROM members WHERE id<>?", me.id));
+    ctx.waitUntil(wake(env, "SELECT id FROM members WHERE family_id=? AND id<>?", me.family_id, me.id));
     return ok();
   }
   if (on("DELETE", "comments/:id")) {
@@ -399,7 +431,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (on("PATCH", "media/:id")) { // anyone in the family can organise albums
     const v = (await body(req)).album_id;
     const albumId = v == null ? null : text(v, "album_id", 40);
-    if (albumId && !(await env.DB.prepare("SELECT 1 FROM albums WHERE id=?").bind(albumId).first())) fail(404, "Album not found");
+    if (albumId && !(await env.DB.prepare("SELECT 1 FROM albums WHERE id=? AND family_id=?").bind(albumId, me.family_id).first())) fail(404, "Album not found");
     await env.DB.prepare("UPDATE media SET album_id=? WHERE id=?").bind(albumId, id).run();
     return ok();
   }
@@ -470,7 +502,8 @@ export default {
   // Daily at 8 in the morning, India: ring on birthdays and on the 1st (last month's video), empty trash older than 30 days, drop uploads abandoned for 6 days (R2 aborts them itself at 7).
   async scheduled(_event, env): Promise<void> {
     const now = Date.now();
-    if (todayKeys(now)[0].endsWith("-01") || await env.DB.prepare("SELECT 1 FROM days WHERE date IN (SELECT value FROM json_each(?))").bind(JSON.stringify(todayKeys(now))).first()) await wake(env, "SELECT id FROM members");
+    if (todayKeys(now)[0].endsWith("-01")) await wake(env, "SELECT id FROM members");
+    else await wake(env, "SELECT id FROM members WHERE family_id IN (SELECT family_id FROM days WHERE date IN (SELECT value FROM json_each(?)))", JSON.stringify(todayKeys(now)));
     await env.DB.prepare("DELETE FROM invites WHERE expires_at<?").bind(now).run();
     await env.DB.prepare("DELETE FROM links WHERE expires_at<?").bind(now).run();
     const { results } = await env.DB.prepare(

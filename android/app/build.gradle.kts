@@ -21,8 +21,8 @@ android {
         applicationId = "com.apnigallery.app"
         minSdk = 30 // Android 11: system trash and favourites
         targetSdk = 36
-        versionCode = 12
-        versionName = "5.2"
+        versionCode = 13
+        versionName = "5.2.1"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") } // real phones only
         buildConfigField("String", "API_URL", "\"$apiUrl\"")
     }

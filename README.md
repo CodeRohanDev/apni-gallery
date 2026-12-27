@@ -36,14 +36,15 @@ In `server/`:
 - `npm run admin-code`: a code for the first sign-in, or for the admin's new phone
 - `node upload-link.mjs --remote ["Member name"]`: a private web link for sending photos from an iPhone or computer. It can only send, works for 30 days, and a new one stops that person's old one.
 - `npm run backup`: copy every family photo to this computer (`~/Pictures/Apni Gallery backup`, one folder for each album). It fetches only what is new and never deletes. Another folder: `npm run backup -- /path`.
-- Test: `npx wrangler d1 migrations apply apni-gallery --local && npx wrangler dev`, then `npm test` in a second terminal
+- Test: `npx wrangler d1 migrations apply apni-gallery --local && npx wrangler dev`, then `npm test` in a second terminal. `npm run test:families` needs nothing running.
+- Many families on one server: set the variable `GOOGLE_CLIENT_ID`. Then people sign in with Google, start a family or join one with a code, and each family sees only its own (`family_id` in every table). Without it the server is for one family and needs no Google account. The apps do not have this sign-in yet.
 
 In `android/`: `./gradlew assembleRelease` (raise `versionCode` for each update). Back up `release.jks` and `keystore.properties`: without them the installed app cannot be updated.
 
 ## Good to know
 - Family news on Android comes through Firebase push, if you set it up. Google only gets "something is new"; the phone fetches the rest from our server. The key is the Worker secret `FCM_KEY`: `cd server && npx wrangler secret put FCM_KEY < service-account.json`.
 - Private photos live only inside the app. Uninstalling it deletes them.
-- Uploads from the Android app drop the photo's location. The web upload link and the iPhone app send the original file, so a location inside it goes along. The map uses OpenStreetMap tiles and needs no key.
+- Every way of sending (Android, iPhone, web link) takes the location out of a photo or video first. The map uses OpenStreetMap tiles and needs no key.
 - `cd server && npm test` signs in again as the local admin, so a phone joined to the local server is signed out. The live server is not touched.
 - Every morning at 8 (India) the server checks birthdays and anniversaries and empties old trash (`crons` in `server/wrangler.jsonc`, in UTC).
 - Faces are found on each phone, never on the server. Models are in `android/app/src/main/assets/faces/`: `find.onnx` (YuNet) and `know.onnx` (SFace), both from OpenCV Zoo. How alike two faces must be is `SAME` in `Faces.kt`: raise it if different people get mixed, lower it if one person is split.
